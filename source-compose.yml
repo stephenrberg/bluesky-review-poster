@@ -10,9 +10,12 @@ services:
       dockerfile: Dockerfile.dockerfile
     image: letterboxd-bluesky-poster:latest 
     restart: unless-stopped
-    env_file: ".env"
+    env_file:
+      - path: ".env"
+        required: false
     volumes:
       - letterboxd-bluesky-poster-data:/app/Data
+      - ./Auth.py:/app/Auth.py:ro
 
 volumes:
   letterboxd-bluesky-poster-data:

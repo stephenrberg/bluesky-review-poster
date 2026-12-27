@@ -26,6 +26,25 @@ To deploy the project on docker:
 If the Letterboxd-Tweeter.env file variables are correct, you should be up and running.
 ![image](https://github.com/user-attachments/assets/a207a86b-bfef-43be-9709-217fd3a1c726)
 
+### Rebuild from local source (Windows)
+
+Run `.\REBUILD.ps1` from this repository. It builds using `source-compose.yml`,
+stops the current container, backs up `/app/Data` and any pending queue and
+alert cooldown files under `backups`, then restores them into a stopped
+replacement before starting it. The first run migrates the standalone
+`bluesky-review-poster` container; the original is left stopped. Later runs use
+the Compose container. Keep the backup private and retain it until you have
+verified the replacement.
+
+The script requires Docker Compose 2.24 or newer and a local `Auth.py`. That
+file is mounted read-only rather than included in the image. An `.env` file
+is used if present. The local Python source replaces the old container's code;
+only runtime data is restored. If a step fails after stopping the container,
+inspect the backup and container state before manually restarting anything.
+An unfinished rebuild leaves `backups\.rebuild-in-progress` in place to block
+another attempt; after recovering the correct state, remove that marker to
+retry. Do not run both containers at once, as they could post duplicates.
+
 ## ENV File
 This project relies on an env file named .env with configuration variables to run. An example can be found [here](.env.example).
 The file needs the following:

@@ -1,0 +1,11 @@
+*
+!Dockerfile.dockerfile
+!ConfigurationFile.py
+!app.py
+!BlueSky.py
+!backloggd.py
+!goodreads.py
+!letterboxd.py
+!serializd.py
+!alerts.py
+!requirements.txt
