@@ -16,10 +16,11 @@ import feedparser
 import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from jinja2 import TemplateError
 
 import Auth
 from hardcover import fetch_reads
-from review_card_renderer import card_cache_key, render_review_card
+from review_card_renderer import card_cache_key, load_card_settings, render_review_card, save_card_settings
 from review_formatting import (
     format_backloggd_entry,
     format_goodreads_entry,
@@ -190,15 +191,16 @@ def rss_preview(source: Source = "all", limit: int = 5):
     limit = max(1, min(25, limit))
     reviews = []
     errors = {}
+    settings = load_card_settings()
     for name in SOURCES if source == "all" else (source,):
         try:
             source_reviews = reviews_for_source(name, limit)
             for review in source_reviews:
                 # Only serve cards for reviews returned by this read-only API.
                 if "url" in review:
-                    key = card_cache_key(review)
+                    key = card_cache_key(review, settings)
                     with card_registry_lock:
-                        card_registry[key] = review.copy()
+                        card_registry[key] = (review.copy(), settings)
                         card_registry.move_to_end(key)
                         while len(card_registry) > 1000:
                             card_registry.popitem(last=False)
@@ -212,19 +214,46 @@ def rss_preview(source: Source = "all", limit: int = 5):
     return {"reviews": reviews, "errors": errors}
 
 
-@app.get("/api/rss-preview/card")
-def rss_preview_card(key: str):
-    with card_registry_lock:
-        review = card_registry.get(key)
-    if review is None:
-        return JSONResponse({"detail": "Review card not found"}, status_code=404)
+@app.get("/api/review-card-settings")
+def get_review_card_settings():
+    return load_card_settings()
+
+
+@app.put("/api/review-card-settings")
+async def put_review_card_settings(request: Request):
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        return JSONResponse({"detail": "Content-Type must be application/json"}, status_code=415)
+    origin = request.headers.get("origin")
+    if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+        return JSONResponse({"detail": "Origin does not match this server"}, status_code=403)
     try:
+        settings = await request.json()
+        if not isinstance(settings, dict):
+            raise ValueError("Settings must be an object")
+        save_card_settings(settings)
+    except (ValueError, TemplateError) as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return {"saved": True}
+
+
+@app.get("/api/rss-preview/card")
+def rss_preview_card(key: str, latest: bool = False, refresh: bool = False):
+    with card_registry_lock:
+        entry = card_registry.get(key)
+    if entry is None:
+        return JSONResponse({"detail": "Review card not found"}, status_code=404)
+    review, settings = entry
+    try:
+        cache_key = key
+        if latest:
+            settings = load_card_settings()
+            cache_key = card_cache_key(review, settings)
         with card_render_lock:
-            path = CARD_CACHE_DIR / f"{key}.png"
-            if path.exists():
+            path = CARD_CACHE_DIR / f"{cache_key}.png"
+            if path.exists() and not refresh:
                 png = path.read_bytes()
             else:
-                png = render_review_card(review)
+                png = render_review_card(review, settings=settings)
                 CARD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
                 temporary = None
                 try:
@@ -235,7 +264,8 @@ def rss_preview_card(key: str):
                 finally:
                     if temporary is not None:
                         temporary.unlink(missing_ok=True)
-        return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+        cache_control = "no-store" if latest or refresh else "private, max-age=300"
+        return Response(png, media_type="image/png", headers={"Cache-Control": cache_control})
     except Exception:
         logger.exception("Could not render preview card %s", key)
         return JSONResponse({"detail": "Could not render review card"}, status_code=503)

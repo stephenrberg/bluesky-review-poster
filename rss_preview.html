@@ -16,6 +16,14 @@
     select, button { background: #202838; color: #edf0f7; border: 1px solid #48536a; border-radius: .5rem; padding: .65rem .85rem; font: inherit; }
     button { cursor: pointer; background: #315994; }
     button:disabled { opacity: .6; cursor: wait; }
+    .editor { background: #1a202b; border: 1px solid #313b4d; border-radius: .85rem; padding: 1rem; margin: 1.5rem 0; }
+    .editor h2 { margin-top: 0; }
+    textarea { width: 100%; min-height: 18rem; resize: vertical; background: #10131a; color: #edf0f7; border: 1px solid #48536a; border-radius: .5rem; padding: .8rem; font: .85rem/1.45 monospace; }
+    .colors { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1rem; }
+    input[type=color] { width: 4rem; height: 2.5rem; background: #202838; border: 1px solid #48536a; border-radius: .4rem; cursor: pointer; }
+    input[type=number] { width: 8rem; background: #202838; color: #edf0f7; border: 1px solid #48536a; border-radius: .4rem; padding: .5rem; font: inherit; }
+    #settings-status { color: #a8b1c2; min-height: 1.5em; }
+    #settings-status.error-text { color: #ffd5d8; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 1rem; }
     .card { background: #1a202b; border: 1px solid #313b4d; border-radius: .85rem; padding: 1.1rem; min-width: 0; }
     .meta { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; color: #a8b1c2; font-size: .8rem; }
@@ -25,7 +33,7 @@
     .goodreads, .hardcover { background: #e5c798; } .backloggd { background: #8ebcff; }
     .count { margin-left: auto; background: #303b4e; color: #dce5f4; }
     .content { display: flex; gap: 1rem; margin-top: 1rem; }
-    .review-image { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .5rem; margin-top: 1rem; background: #263345; }
+    .review-image { display: block; width: 100%; height: auto; border-radius: .5rem; margin-top: 1rem; background: #263345; }
     .post { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; line-height: 1.5; min-width: 0; }
     .hashtag { color: #8cc9ff; }
     .destination { margin: 1rem 0 0; font-size: .85rem; color: #a8b1c2; }
@@ -39,7 +47,32 @@
 </head>
 <body>
 <main>
-  <header><h1>RSS Review Preview</h1><p>Read-only previews of current post text and review cards. Nothing is posted or uploaded.</p><p>Feeds are cached for 5 minutes, including when you refresh. Blocked feeds have a longer retry cooldown.</p></header>
+  <header><h1>RSS Review Preview</h1><p>Preview post text and review cards. Nothing is posted or uploaded from this page.</p><p>Feeds are cached for 5 minutes, including when you refresh. Blocked feeds have a longer retry cooldown.</p></header>
+  <section class="editor" aria-labelledby="editor-heading">
+    <h2 id="editor-heading">Review card template</h2>
+    <p>Changes are saved automatically and apply to future posts. Use Jinja variables such as <code>{{ title }}</code>, <code>{{ review_text }}</code>, <code>{{ accent_color }}</code> and <code>{{ star_color }}</code>. Existing templates must use <code>{{ star_color }}</code> for the rating to reflect the star color settings.</p>
+    <label for="card-template">HTML template</label>
+    <textarea id="card-template" spellcheck="false" disabled></textarea>
+    <div class="controls">
+      <label for="card-width">Card width (layout pixels)
+        <input id="card-width" type="number" min="320" max="2000" step="1" required disabled>
+      </label>
+      <label for="card-height">Card height (layout pixels)
+        <input id="card-height" type="number" min="320" max="2000" step="1" required disabled>
+      </label>
+    </div>
+    <p>PNG dimensions are twice the layout size. Size changes apply to previews and future posts.</p>
+    <label for="quote-limit">Quote character limit
+      <input id="quote-limit" type="number" min="1" max="200000" step="1" required disabled>
+    </label>
+    <p>Longer quotes end at the last complete sentence within the limit, or at a whole word with an ellipsis.</p>
+    <h3>Platform background tints</h3>
+    <div class="colors" id="colors"></div>
+    <h3>Platform star colors</h3>
+    <div class="colors" id="star-colors"></div>
+    <p><button id="refresh-cards" type="button" disabled>Refresh cards</button></p>
+    <p id="settings-status" role="status"></p>
+  </section>
   <form class="controls" id="controls">
     <label>Source
       <select id="source">
@@ -64,6 +97,164 @@
   const errors = document.getElementById('errors');
   const status = document.getElementById('status');
   const refresh = document.getElementById('refresh');
+  const refreshCards = document.getElementById('refresh-cards');
+  const template = document.getElementById('card-template');
+  const cardWidth = document.getElementById('card-width');
+  const cardHeight = document.getElementById('card-height');
+  const quoteLimit = document.getElementById('quote-limit');
+  const settingsStatus = document.getElementById('settings-status');
+  const colorInputs = {};
+  const starColorInputs = {};
+  let saveTimer, savePromise, activeUpdate, manualRefreshing = false;
+  let changeNumber = 0, savedVersion = 0, imageVersion = 0;
+
+  function showSettingsStatus(message, failed = false) {
+    settingsStatus.textContent = message;
+    settingsStatus.classList.toggle('error-text', failed);
+  }
+
+  async function loadSettings() {
+    try {
+      const response = await fetch('/api/review-card-settings');
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      const settings = await response.json();
+      template.value = settings.template;
+      cardWidth.value = settings.card_width;
+      cardHeight.value = settings.card_height;
+      quoteLimit.value = settings.quote_character_limit;
+      for (const [source, name] of Object.entries(names)) {
+        for (const [container, palette, inputs, description] of [
+          ['colors', settings.colors, colorInputs, 'background tint'],
+          ['star-colors', settings.star_colors, starColorInputs, 'star color'],
+        ]) {
+          const label = document.createElement('label');
+          label.textContent = name;
+          const input = document.createElement('input');
+          input.type = 'color'; input.value = palette[source];
+          input.setAttribute('aria-label', `${name} ${description}`);
+          input.addEventListener('input', scheduleSave);
+          inputs[source] = input;
+          label.append(input);
+          document.getElementById(container).append(label);
+        }
+      }
+      template.disabled = false;
+      cardWidth.disabled = false;
+      cardHeight.disabled = false;
+      quoteLimit.disabled = false;
+      refreshCards.disabled = false;
+      showSettingsStatus('Changes save automatically.');
+    } catch (error) {
+      showSettingsStatus(`Unable to load card settings: ${error.message}`, true);
+    }
+  }
+
+  function scheduleSave() {
+    changeNumber++;
+    if (activeUpdate) activeUpdate.abort();
+    showSettingsStatus('Waiting to save…');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(autoSave, 600);
+  }
+
+  async function saveSettings() {
+    while (savedVersion < changeNumber) {
+      if (!savePromise) {
+        const version = changeNumber;
+        if (!quoteLimit.validity.valid) throw new Error('Quote character limit must be an integer from 1 to 200000');
+        if (!cardWidth.validity.valid || !cardHeight.validity.valid)
+          throw new Error('Card dimensions must be integers from 320 to 2000');
+        const colors = Object.fromEntries(Object.entries(colorInputs).map(([source, input]) => [source, input.value]));
+        const star_colors = Object.fromEntries(Object.entries(starColorInputs).map(([source, input]) => [source, input.value]));
+        const body = JSON.stringify({template: template.value, colors, star_colors, quote_character_limit: quoteLimit.valueAsNumber,
+                                     card_width: cardWidth.valueAsNumber, card_height: cardHeight.valueAsNumber});
+        savePromise = (async () => {
+          const response = await fetch('/api/review-card-settings', {
+            method: 'PUT', headers: {'Content-Type': 'application/json'}, body
+          });
+          if (!response.ok) {
+            const result = await response.json();
+            throw new Error(result.detail || `Request failed (${response.status})`);
+          }
+          savedVersion = version;
+        })().finally(() => { savePromise = null; });
+      }
+      await savePromise;
+    }
+  }
+
+  async function autoSave() {
+    const version = changeNumber;
+    showSettingsStatus('Saving…');
+    try {
+      await saveSettings();
+      if (version !== changeNumber || manualRefreshing) return;
+      showSettingsStatus('Saved. Updating cards…');
+      await updateCardImages(false);
+      if (version === changeNumber) showSettingsStatus('Saved. Future posts will use these settings.');
+    } catch (error) {
+      if (error.name !== 'AbortError' && version === changeNumber)
+        showSettingsStatus(`Unable to save or update cards: ${error.message}`, true);
+    }
+  }
+
+  async function updateCardImages(force) {
+    if (activeUpdate) activeUpdate.abort();
+    const controller = new AbortController();
+    activeUpdate = controller;
+    const images = [...reviews.querySelectorAll('.review-image')];
+    let completed = 0;
+    try {
+      const results = await Promise.allSettled(images.map(image => new Promise((resolve, reject) => {
+        const cleanup = () => {
+          image.removeEventListener('load', onLoad);
+          image.removeEventListener('error', onError);
+          controller.signal.removeEventListener('abort', onAbort);
+        };
+        const onLoad = () => { cleanup(); completed++; if (force) showSettingsStatus(`Refreshing cards… ${completed}/${images.length}`); resolve(); };
+        const onError = () => { cleanup(); reject(new Error('A review card could not be rendered. Check the template and try again.')); };
+        const onAbort = () => { cleanup(); reject(new DOMException('Card update cancelled', 'AbortError')); };
+        image.addEventListener('load', onLoad);
+        image.addEventListener('error', onError);
+        controller.signal.addEventListener('abort', onAbort);
+        const url = new URL(image.dataset.cardUrl, location.href);
+        url.searchParams.set('latest', 'true');
+        if (force) url.searchParams.set('refresh', 'true');
+        url.searchParams.set('v', `${Date.now()}-${++imageVersion}`);
+        image.loading = 'eager';
+        image.src = url.href;
+      })));
+      const failed = results.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      return images.length;
+    } finally {
+      if (activeUpdate === controller) activeUpdate = null;
+    }
+  }
+
+  refreshCards.addEventListener('click', async () => {
+    manualRefreshing = true;
+    refreshCards.disabled = true;
+    clearTimeout(saveTimer);
+    if (activeUpdate) activeUpdate.abort();
+    try {
+      showSettingsStatus('Saving changes…');
+      await saveSettings();
+      const version = changeNumber;
+      showSettingsStatus('Refreshing cards…');
+      const count = await updateCardImages(true);
+      if (version === changeNumber) showSettingsStatus(count ? 'Cards refreshed.' : 'No cards to refresh.');
+    } catch (error) {
+      if (error.name !== 'AbortError') showSettingsStatus(`Unable to refresh cards: ${error.message}`, true);
+    } finally {
+      manualRefreshing = false;
+      refreshCards.disabled = false;
+    }
+  });
+  template.addEventListener('input', scheduleSave);
+  cardWidth.addEventListener('input', scheduleSave);
+  cardHeight.addEventListener('input', scheduleSave);
+  quoteLimit.addEventListener('input', scheduleSave);
 
   function safeUrl(value) {
     try {
@@ -105,8 +296,9 @@
     if (review.card_url) {
       const cardImage = document.createElement('img');
       cardImage.className = 'review-image'; cardImage.src = review.card_url;
+      cardImage.dataset.cardUrl = review.card_url;
       cardImage.alt = `Review card for ${review.title}`; cardImage.loading = 'lazy';
-      cardImage.addEventListener('error', () => { cardImage.remove(); });
+      cardImage.addEventListener('error', () => { showSettingsStatus('A review card could not be rendered. Check the template and try again.', true); });
       article.append(meta, cardImage);
     } else {
       article.append(meta);
@@ -143,6 +335,7 @@
   }
 
   async function load() {
+    if (activeUpdate) activeUpdate.abort();
     refresh.disabled = true;
     errors.replaceChildren(); reviews.replaceChildren(); status.textContent = 'Loading reviews…';
     try {
@@ -163,6 +356,7 @@
     } finally { refresh.disabled = false; }
   }
   document.getElementById('controls').addEventListener('submit', event => { event.preventDefault(); load(); });
+  loadSettings();
   load();
 </script>
 </body>

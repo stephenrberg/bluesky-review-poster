@@ -6,4 +6,3 @@ Auth.py
 /backups/
 tests/*
 !/tests/test_review_cards.py
-tests

@@ -230,6 +230,8 @@ def extract_backloggd_status(description):
 def format_backloggd_entry(item, previous_state=None):
     title_string = item.get("title", "Unknown Title")
     title = title_string.rsplit(" - ", 1)[0] if " - " in title_string else title_string
+    year_match = re.fullmatch(r"(.+?)\s+\(([0-9]{4})\)\s*", title)
+    card_title, year = year_match.groups() if year_match else (title, None)
     review = item.get("description", "")
     status = extract_backloggd_status(review)
     rating = float(item.get("backloggd_user_rating", "0"))
@@ -249,5 +251,5 @@ def format_backloggd_entry(item, previous_state=None):
     poster = item.get("href") or (image.get("src") if image else None)
     if poster and "igdb.com" in poster:
         poster = poster.replace("t_cover_big", "t_1080p")
-    return result("backloggd", item, title, None, rating, BeautifulSoup(review, "html.parser").get_text().strip(),
+    return result("backloggd", item, card_title, year, rating, BeautifulSoup(review, "html.parser").get_text().strip(),
                   item.link, poster, f"I {status} {title} and {verb} {stars(rating / 2)}", tags, card_text=review)

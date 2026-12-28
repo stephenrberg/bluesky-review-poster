@@ -62,7 +62,7 @@ The default is `false`, producing text-only posts. Older queued posts without
 review data and posts whose card cannot be rendered are also text-only.
 The separate Bluesky crossposter is responsible for
 forwarding images to other platforms; this repository does not post to them directly.
-Cards are rendered at 2400×1350 pixels as PNGs, with a 1.95 MB size cap for Bluesky.
+By default, cards are rendered at 2400×1350 pixels as PNGs, with a 1.95 MB size cap for Bluesky.
 For local use, install the Python requirements and run `playwright install chromium`;
 on Linux, also run `playwright install-deps chromium`.
 
@@ -76,12 +76,38 @@ when switching sources to avoid posting the same book twice.
 ## Preview UI
 
 The local source Docker container automatically runs the preview alongside the poster.
-After rebuilding with `.\REBUILD.ps1`, visit `http://127.0.0.1:1098/`.
-The preview is read-only and does not trigger the posting loop. The API uses the configured source
+After rebuilding with `.\REBUILD.ps1`, visit the address and port configured in
+`source-compose.yml`.
+The preview does not trigger the posting loop. The API uses the configured source
 accounts from environment variables or `Auth.py`. It shows current post text exactly,
 including the review URL. Review cards load asynchronously and are cached
-under the system temporary directory in `preview_media/cards`; a template or review
-change or render-size change invalidates the cached image. Card rendering does not upload or post anything.
+under the system temporary directory in `preview_media/cards`; a template, color, review
+or render-size change invalidates the cached image. Card rendering does not upload or post anything.
+Edit the HTML template, card size, platform background tints, and platform star colors at the top of the page; changes
+save automatically and apply to previews and future image posts. The template and
+colors also update the cards automatically; use **Refresh cards** to save pending
+edits and regenerate every displayed card, bypassing the image cache. The feed
+cache is unaffected. The template and
+colors are stored together in `Data/Configs/review-card.json`, so the Docker data
+volume and rebuild backups preserve them. Delete that file to restore the defaults.
+Card width and height are layout pixels (320–2000 each), with PNG dimensions twice
+those values. For example, 1200 × 1200 produces a 2400 × 2400 square image.
+The default layout size is 1200 × 675. At non-default sizes the renderer makes
+the template's `html` and `body` fill the viewport, including for saved templates;
+other fixed dimensions in a custom template may need adjustment.
+Invalid templates are not saved and an error appears in the editor. Template variables
+are `title`, `year`, `review_text`, `rating_text`, `poster_url`, `backdrop_url`, and
+`accent_color`, and `star_color`. Star colors initially match the existing platform
+background tints. Existing saved templates are not changed: replace `accent_color`
+with `star_color` in the rating style to use the separate star color settings.
+The default template uses Jinja conditionals and HTML autoescaping;
+the editable quote character limit defaults to 200. Longer first paragraphs end at
+the last complete sentence within the limit, or at a whole word with an ellipsis
+when no sentence ending fits. The ellipsis counts toward the limit. The limit affects
+card quotes only, not the original review or post text.
+JavaScript in card templates is disabled. The optional automatic text fitting expects
+a `.body` containing an `h1` and optionally a `.quote`. The title may shrink to fit;
+the quote keeps its template font size and is truncated with an ellipsis if it overflows.
 Serializd uses
 its existing diary API rather than RSS. Hardcover uses its GraphQL API and sorts by
 finish date, then update date; books without a finish date follow dated books.
@@ -93,8 +119,9 @@ when Refresh is clicked. A 403 or 429 pauses preview requests to that source for
 least 30 minutes and honors longer `Retry-After` values. Other feed failures retry
 after five minutes. These limits apply only to the preview, not the poster.
 
-The Docker port is bound to localhost. Do not expose it publicly: the preview has no
-authentication. Set `ENABLE_PREVIEW_UI=false` in `.env` to disable it. Outside Docker,
+The preview has no authentication and can change the template used for posts.
+Restrict its Docker port binding to localhost or a trusted network; do not expose it
+publicly. Set `ENABLE_PREVIEW_UI=false` in `.env` to disable it. Outside Docker,
 set `ENABLE_PREVIEW_UI=true` and run `uvicorn preview_ui:app --host 127.0.0.1 --port 8000`;
 otherwise its routes return 404.
 

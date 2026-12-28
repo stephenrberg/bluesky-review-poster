@@ -37,11 +37,13 @@ class BlueSky:
 
     def post_with_review_card(self, contents, link, png, alt):
         builder = add_review_link(contents, link)
+        with Image.open(io.BytesIO(png)) as image:
+            width, height = image.size
         blob = self.client.upload_blob(png).blob
         embed = models.AppBskyEmbedImages.Main(images=[
             models.AppBskyEmbedImages.Image(
                 image=blob, alt=alt,
-                aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=2400, height=1350),
+                aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=width, height=height),
             )
         ])
         self.client.send_post(text=builder, embed=embed)
