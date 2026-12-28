@@ -32,10 +32,17 @@
     .letterboxd { background: #74d79d; } .serializd { background: #bf9dff; }
     .goodreads, .hardcover { background: #e5c798; } .backloggd { background: #8ebcff; }
     .count { margin-left: auto; background: #303b4e; color: #dce5f4; }
-    .content { display: flex; gap: 1rem; margin-top: 1rem; }
-    .review-image { display: block; width: 100%; height: auto; border-radius: .5rem; margin-top: 1rem; background: #263345; }
-    .post { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; line-height: 1.5; min-width: 0; }
-    .hashtag { color: #8cc9ff; }
+    .content { display: flex; gap: .65rem; margin-top: 1rem; padding: .8rem; background: #111a26; border-radius: .6rem; }
+    .avatar { flex: 0 0 2.5rem; width: 2.5rem; height: 2.5rem; border-radius: 50%; background: #34445a; overflow: hidden; }
+    .avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .post-body { min-width: 0; flex: 1; }
+    .author { display: flex; flex-wrap: wrap; column-gap: .4rem; line-height: 1.35; }
+    .author-name { font-weight: 700; }
+    .author-handle { color: #a8b1c2; overflow-wrap: anywhere; }
+    .review-image { display: block; width: 100%; height: auto; border-radius: .65rem; margin-top: .75rem; background: #263345; }
+    .post { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; line-height: 1.35; }
+    .post a, .hashtag { color: #4298ff; text-decoration: none; }
+    .post a:hover { text-decoration: underline; }
     .destination { margin: 1rem 0 0; font-size: .85rem; color: #a8b1c2; }
     details { border-top: 1px solid #313b4d; margin-top: 1rem; padding-top: .8rem; color: #b6c0cf; font-size: .85rem; }
     summary { cursor: pointer; }
@@ -88,6 +95,7 @@
     <button id="refresh" type="submit">Refresh</button>
   </form>
   <div id="errors" role="alert"></div>
+  <div id="profile-error" role="status"></div>
   <p id="status" role="status"></p>
   <div id="reviews" class="grid"></div>
 </main>
@@ -105,6 +113,7 @@
   const settingsStatus = document.getElementById('settings-status');
   const colorInputs = {};
   const starColorInputs = {};
+  let profile = null;
   let saveTimer, savePromise, activeUpdate, manualRefreshing = false;
   let changeNumber = 0, savedVersion = 0, imageVersion = 0;
 
@@ -263,6 +272,12 @@
     } catch { return null; }
   }
 
+  function displayUrl(value) {
+    const url = new URL(value);
+    const path = (url.pathname === '/' ? '' : url.pathname) + url.search + url.hash;
+    return url.host + (path.length > 15 ? path.slice(0, 13) + '...' : path);
+  }
+
   function renderPost(parent, text) {
     const pattern = /https?:\/\/[^\s]+|#[\p{L}\p{N}_]+/gu;
     let last = 0;
@@ -270,13 +285,45 @@
       parent.append(document.createTextNode(text.slice(last, match.index)));
       const url = match[0].startsWith('http') && safeUrl(match[0]);
       const node = document.createElement(url ? 'a' : 'span');
-      node.textContent = match[0];
+      node.textContent = url ? displayUrl(url) : match[0];
       if (url) { node.href = url; node.target = '_blank'; node.rel = 'noopener noreferrer'; }
       else { node.className = 'hashtag'; }
       parent.append(node);
       last = match.index + match[0].length;
     }
     parent.append(document.createTextNode(text.slice(last)));
+  }
+
+  function applyProfile(article) {
+    if (!profile) return;
+    article.querySelector('.author-name').textContent = profile.display_name;
+    article.querySelector('.author-handle').textContent = `@${profile.handle}`;
+    const avatarUrl = safeUrl(profile.avatar);
+    if (avatarUrl) {
+      const image = document.createElement('img');
+      image.src = avatarUrl;
+      image.alt = '';
+      image.addEventListener('error', () => {
+        image.remove();
+        const message = document.getElementById('profile-error');
+        message.className = 'error';
+        message.textContent = 'Unable to load Bluesky profile picture.';
+      });
+      article.querySelector('.avatar').replaceChildren(image);
+    }
+  }
+
+  async function loadProfile() {
+    try {
+      const response = await fetch('/api/bluesky-profile');
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      profile = await response.json();
+      reviews.querySelectorAll('.card').forEach(applyProfile);
+    } catch (error) {
+      const message = document.getElementById('profile-error');
+      message.className = 'error';
+      message.textContent = `Unable to load Bluesky profile: ${error.message}`;
+    }
   }
 
   function card(review) {
@@ -293,22 +340,34 @@
     count.className = 'count';
     count.textContent = `${review.char_count} chars`;
     meta.append(badge, date, count);
+    const content = document.createElement('div');
+    content.className = 'content';
+    const avatar = document.createElement('div');
+    avatar.className = 'avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    const body = document.createElement('div');
+    body.className = 'post-body';
+    const author = document.createElement('div');
+    author.className = 'author';
+    const authorName = document.createElement('span');
+    authorName.className = 'author-name';
+    authorName.textContent = 'Bluesky preview';
+    const authorHandle = document.createElement('span');
+    authorHandle.className = 'author-handle';
+    author.append(authorName, authorHandle);
+    const post = document.createElement('p');
+    post.className = 'post';
+    renderPost(post, review.formatted_post);
+    body.append(author, post);
     if (review.card_url) {
       const cardImage = document.createElement('img');
       cardImage.className = 'review-image'; cardImage.src = review.card_url;
       cardImage.dataset.cardUrl = review.card_url;
       cardImage.alt = `Review card for ${review.title}`; cardImage.loading = 'lazy';
       cardImage.addEventListener('error', () => { showSettingsStatus('A review card could not be rendered. Check the template and try again.', true); });
-      article.append(meta, cardImage);
-    } else {
-      article.append(meta);
+      body.append(cardImage);
     }
-    const content = document.createElement('div');
-    content.className = 'content';
-    const post = document.createElement('p');
-    post.className = 'post';
-    renderPost(post, review.formatted_post);
-    content.append(post);
+    content.append(avatar, body);
     const destination = document.createElement('p');
     destination.className = 'destination';
     destination.append(document.createTextNode('Destination: '));
@@ -330,7 +389,8 @@
       list.append(term, value);
     }
     details.append(summary, list);
-    article.append(content, destination, details);
+    article.append(meta, content, destination, details);
+    applyProfile(article);
     return article;
   }
 
@@ -357,6 +417,7 @@
   }
   document.getElementById('controls').addEventListener('submit', event => { event.preventDefault(); load(); });
   loadSettings();
+  loadProfile();
   load();
 </script>
 </body>

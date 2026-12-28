@@ -40,6 +40,37 @@ class ReviewCardTests(unittest.TestCase):
         settings.start()
         self.addCleanup(settings.stop)
 
+    def test_bluesky_profile_uses_public_api_without_password(self):
+        response = Mock()
+        response.json.return_value = {
+            "handle": "example.bsky.social", "displayName": "Example",
+            "avatar": "https://cdn.example/avatar.jpg", "other": "not returned",
+        }
+        with patch.dict(os.environ, {"ENABLE_PREVIEW_UI": "true"}), \
+             patch.object(preview_ui.Auth, "BLUESKY_USERNAME", "example.bsky.social"), \
+             patch("preview_ui.requests.get", return_value=response) as get, \
+             TestClient(preview_ui.app) as client:
+            result = client.get("/api/bluesky-profile")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json(), {
+            "handle": "example.bsky.social", "display_name": "Example",
+            "avatar": "https://cdn.example/avatar.jpg",
+        })
+        get.assert_called_once_with(
+            "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile",
+            params={"actor": "example.bsky.social"}, timeout=10,
+        )
+
+    def test_bluesky_profile_failure_is_reported(self):
+        with patch.dict(os.environ, {"ENABLE_PREVIEW_UI": "true"}), \
+             patch.object(preview_ui.Auth, "BLUESKY_USERNAME", "example.bsky.social"), \
+             patch("preview_ui.requests.get", side_effect=preview_ui.requests.Timeout), \
+             TestClient(preview_ui.app) as client, \
+             self.assertLogs("preview_ui", level="ERROR"):
+            result = client.get("/api/bluesky-profile")
+        self.assertEqual(result.status_code, 503)
+        self.assertEqual(result.json(), {"detail": "Could not load Bluesky profile"})
+
     def test_preview_card_is_lazy_cached_and_changes_with_review(self):
         with tempfile.TemporaryDirectory() as directory, \
              patch.dict(os.environ, {"ENABLE_PREVIEW_UI": "true"}), \
@@ -408,9 +439,9 @@ class ReviewCardTests(unittest.TestCase):
         self.assertEqual([feature.uri for facet in builder.build_facets() for feature in facet.features
                           if isinstance(feature, models.AppBskyRichtextFacet.Link)], [url])
 
-    def test_preview_shows_only_card_image_and_inline_review_link(self):
-        url = REVIEW["url"]
-        review = {**REVIEW, "formatted_post": f"Review\nFull Review: {url}\n#Film",
+    def test_preview_displays_profile_text_then_card_and_preserves_footer(self):
+        url = "https://letterboxd.com/stephenrberg/film/thor-the-dark-world/"
+        review = {**REVIEW, "url": url, "formatted_post": f"Review\nFull Review: {url}\n#Film",
                   "char_count": 1, "card_url": "/card.png"}
         html = Path("rss_preview.html").read_text(encoding="utf-8")
         with sync_playwright() as playwright:
@@ -420,6 +451,8 @@ class ReviewCardTests(unittest.TestCase):
                 def respond(route):
                     if "/api/rss-preview?" in route.request.url:
                         route.fulfill(json={"reviews": [review], "errors": {}})
+                    elif "/api/bluesky-profile" in route.request.url:
+                        route.fulfill(json={"handle": "example.bsky.social", "display_name": "Example", "avatar": None})
                     elif route.request.url.endswith("/card.png"):
                         image = io.BytesIO()
                         Image.new("RGB", (16, 9)).save(image, format="PNG")
@@ -429,10 +462,32 @@ class ReviewCardTests(unittest.TestCase):
                 page.route("**/*", respond)
                 page.goto("http://preview.test/rss-preview")
                 page.locator(".post a").wait_for()
-                self.assertEqual(page.locator(".card img").count(), 1)
-                self.assertEqual(page.locator(".content img").count(), 0)
+                page.get_by_text("Example", exact=True).wait_for()
+                self.assertEqual(page.locator(".author-handle").inner_text(), "@example.bsky.social")
+                self.assertLess(page.locator(".post").bounding_box()["y"],
+                                page.locator(".review-image").bounding_box()["y"])
                 self.assertEqual(page.locator(".post a").get_attribute("href"), url)
-                self.assertIn(f"Full Review: {url}\n#Film", page.locator(".post").inner_text())
+                self.assertIn("Full Review: letterboxd.com/stephenrberg...\n#Film", page.locator(".post").inner_text())
+                self.assertEqual(page.locator(".destination a").get_attribute("href"), url)
+                self.assertEqual(page.locator("details summary").inner_text(), "Raw Parsed Data")
+                examples = page.evaluate("""() => {
+                    const post = document.createElement('p');
+                    renderPost(post, [
+                        'https://example.com/',
+                        'https://example.com/12345678901234',
+                        'https://example.com/123456789012345',
+                        'https://example.com/short?longquery=123'
+                    ].join(' '));
+                    return [...post.querySelectorAll('a')].map(a => [a.textContent, a.href]);
+                }""")
+                self.assertEqual(examples, [
+                    ["example.com", "https://example.com/"],
+                    ["example.com/12345678901234", "https://example.com/12345678901234"],
+                    ["example.com/123456789012...", "https://example.com/123456789012345"],
+                    ["example.com/short?longqu...", "https://example.com/short?longquery=123"],
+                ])
+                page.set_viewport_size({"width": 360, "height": 800})
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
             finally:
                 browser.close()
 
@@ -543,6 +598,8 @@ class ReviewCardTests(unittest.TestCase):
                     elif "/api/rss-preview?" in request.url:
                         route.fulfill(json={"reviews": [{**review, "card_url": f"/card-{len(saved)}.png"}],
                                             "errors": {"serializd": "Unavailable"}})
+                    elif "/api/bluesky-profile" in request.url:
+                        route.fulfill(json={"handle": "example.bsky.social", "display_name": "Example", "avatar": None})
                     elif "/card-" in request.url:
                         image = io.BytesIO()
                         Image.new("RGB", (16, 16)).save(image, format="PNG")
@@ -598,6 +655,8 @@ class ReviewCardTests(unittest.TestCase):
                             route.fulfill(json=settings)
                     elif "/api/rss-preview?" in request.url:
                         route.fulfill(json={"reviews": [review], "errors": {}})
+                    elif "/api/bluesky-profile" in request.url:
+                        route.fulfill(json={"handle": "example.bsky.social", "display_name": "Example", "avatar": None})
                     elif "/api/rss-preview/card?" in request.url:
                         card_requests.append(request.url)
                         image = io.BytesIO()
@@ -639,6 +698,9 @@ class ReviewCardTests(unittest.TestCase):
                 def respond(route):
                     request = route.request
                     parsed = urlsplit(request.url)
+                    if parsed.path == "/api/bluesky-profile":
+                        route.fulfill(json={"handle": "example.bsky.social", "display_name": "Example", "avatar": None})
+                        return
                     if not parsed.path.startswith("/api/"):
                         route.fulfill(body=html, content_type="text/html")
                         return

@@ -214,6 +214,30 @@ def rss_preview(source: Source = "all", limit: int = 5):
     return {"reviews": reviews, "errors": errors}
 
 
+@app.get("/api/bluesky-profile")
+def bluesky_profile():
+    handle = getattr(Auth, "BLUESKY_USERNAME", None)
+    if not handle:
+        return JSONResponse({"detail": "BLUESKY_USERNAME is not configured"}, status_code=503)
+    try:
+        response = requests.get(
+            "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile",
+            params={"actor": handle}, timeout=10,
+        )
+        response.raise_for_status()
+        profile = response.json()
+        if not isinstance(profile.get("handle"), str) or not profile["handle"]:
+            raise ValueError("Bluesky profile has no handle")
+    except (requests.RequestException, ValueError, AttributeError):
+        logger.exception("Could not load Bluesky profile")
+        return JSONResponse({"detail": "Could not load Bluesky profile"}, status_code=503)
+    return {
+        "handle": profile["handle"],
+        "display_name": profile.get("displayName") or profile["handle"],
+        "avatar": profile.get("avatar"),
+    }
+
+
 @app.get("/api/review-card-settings")
 def get_review_card_settings():
     return load_card_settings()

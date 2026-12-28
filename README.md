@@ -80,7 +80,10 @@ After rebuilding with `.\REBUILD.ps1`, visit the address and port configured in
 `source-compose.yml`.
 The preview does not trigger the posting loop. The API uses the configured source
 accounts from environment variables or `Auth.py`. It shows current post text exactly,
-including the review URL. Review cards load asynchronously and are cached
+including the review URL (displayed in shortened form as on Bluesky; the link
+still opens the full URL). The post preview looks up
+the configured Bluesky username's public profile for its name and avatar using
+Bluesky's public API; no password is sent for this lookup. Review cards load asynchronously and are cached
 under the system temporary directory in `preview_media/cards`; a template, color, review
 or render-size change invalidates the cached image. Card rendering does not upload or post anything.
 Edit the HTML template, card size, platform background tints, and platform star colors at the top of the page; changes

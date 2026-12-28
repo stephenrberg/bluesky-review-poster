@@ -16,7 +16,7 @@ SOURCE_TAGS = {
 
 
 def build_post(intro, tags, url):
-    link_line = f"Full Review: {url}"
+    link_line = f"Read more:  {url}"
     if len(link_line) > 300:
         raise ValueError("Review URL is too long to include in a Bluesky post")
     kept_tags = []
@@ -32,7 +32,7 @@ def build_post(intro, tags, url):
     builder = client_utils.TextBuilder()
     if intro:
         builder.text(f"{intro}\n")
-    builder.text("Full Review: ").link(url, url)
+    builder.text("Read more:  ").link(url, url)
     for index, tag in enumerate(kept_tags):
         builder.text("\n" if index == 0 else " ")
         builder.tag(f"#{tag}", tag)
@@ -53,7 +53,7 @@ def add_review_link(contents, url):
         return build_post(intro, tags, url)
 
     formatted = build_post(text, [], url).build_text()
-    prefix = formatted.rsplit("\nFull Review: ", 1)[0] if "\nFull Review: " in formatted else ""
+    prefix = formatted.rsplit("\nRead more:  ", 1)[0] if "\nRead more:  " in formatted else ""
     truncated = prefix.endswith("…") and prefix != text
     retained = prefix[:-1] if truncated else prefix
     data = retained.encode("utf-8")
@@ -80,7 +80,7 @@ def add_review_link(contents, url):
         builder.text("…")
     if prefix:
         builder.text("\n")
-    return builder.text("Full Review: ").link(url, url)
+    return builder.text("Read more:  ").link(url, url)
 
 
 def first_paragraph(text):
@@ -197,7 +197,7 @@ def format_hardcover_entry(item):
     prefix, suffix = "I read '", f"' and gave it {rating_text}"
     default_text = " ".join(f"#{tag}" for tag in defaults)
     url = f'https://hardcover.app/id/book/{book["id"]}'
-    max_intro = 300 - len(f"\nFull Review: {url}\n") - len(default_text)
+    max_intro = 300 - len(f"\nRead more:  {url}\n") - len(default_text)
     title_limit = max_intro - len(prefix) - len(suffix)
     display_title = title if len(title) <= title_limit else title[:title_limit - 1] + "…"
     intro = f"{prefix}{display_title}{suffix}"
