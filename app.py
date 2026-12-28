@@ -4,6 +4,7 @@ from BlueSky import BlueSky
 from datetime import datetime
 from time import mktime, sleep
 import os
+import logging
 import pickle
 import dotenv
 from atproto import Client, client_utils
@@ -17,9 +18,28 @@ from hardcover import check_hardcover_feed
 import Auth
 import alerts
 from alerts import send_failure_alert
+from review_card_renderer import render_review_card
 
 
 QUEUE_FILE = "pending_posts_queue.pkl"
+logger = logging.getLogger(__name__)
+
+
+def post_review(bsky_client, post):
+    review = post.get("review_data")
+    enabled = os.getenv("ENABLE_REVIEW_CARD_IMAGES", "false").strip().lower() in ("1", "true", "yes", "on")
+    if enabled and review:
+        try:
+            png = render_review_card(review)
+        except Exception:
+            logger.exception("Could not render review card for %s; posting text only", post["link"])
+        else:
+            bsky_client.post_with_review_card(
+                post["text_builder"], post["link"], png,
+                f'{review.get("title") or "Review"} review card by {review.get("author_name") or "Stephen Berg"}',
+            )
+            return
+    bsky_client.post_review_text(post["text_builder"], post["link"])
 
 def save_queue(queue):
     """Saves the current backlog state to a local file."""
@@ -151,14 +171,7 @@ def run():
                         for i, post in enumerate(list(posts_to_make)):
                             if i > 0:
                                 sleep(15)  # Stagger consecutive posts to avoid rate-limits / Cloudflare 403s
-                            bsky_client.post_with_link_embed(
-                                contents=post['text_builder'], 
-                                link=post['link'], 
-                                image_url=post.get('image_url'), 
-                                padding=post.get('padding', False),
-                                title=post.get('title', ''),
-                                description=post.get('description', '')
-                            )
+                            post_review(bsky_client, post)
                             posts_to_make.remove(post)
                             save_queue(posts_to_make)
                     print("Batch processing complete. Session closed and memory cleared.")

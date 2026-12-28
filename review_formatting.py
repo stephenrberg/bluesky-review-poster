@@ -2,7 +2,7 @@
 
 import re
 
-from atproto import client_utils
+from atproto import client_utils, models
 from bs4 import BeautifulSoup
 
 
@@ -15,33 +15,106 @@ SOURCE_TAGS = {
 }
 
 
-def build_post(intro, tags):
+def build_post(intro, tags, url):
+    link_line = f"Full Review: {url}"
+    if len(link_line) > 300:
+        raise ValueError("Review URL is too long to include in a Bluesky post")
+    kept_tags = []
+    remaining = 300 - len(link_line)
+    for tag in tags:
+        if len(tag) + 2 > remaining:
+            break
+        kept_tags.append(tag)
+        remaining -= len(tag) + 2
+    available = max(0, remaining - 1)
+    if len(intro) > available:
+        intro = intro[:max(0, available - 1)].rstrip() + ("…" if available else "")
     builder = client_utils.TextBuilder()
-    builder.text(f"{intro}\n")
-    for index, tag in enumerate(tags):
-        if index:
-            builder.text(" ")
+    if intro:
+        builder.text(f"{intro}\n")
+    builder.text("Full Review: ").link(url, url)
+    for index, tag in enumerate(kept_tags):
+        builder.text("\n" if index == 0 else " ")
         builder.tag(f"#{tag}", tag)
     return builder
+
+
+def add_review_link(contents, url):
+    for facet in contents.build_facets():
+        if any(isinstance(feature, models.AppBskyRichtextFacet.Link) and feature.uri == url
+               for feature in facet.features):
+            return contents
+    text = contents.build_text()
+    intro, separator, last_line = text.rpartition("\n")
+    facets = contents.build_facets()
+    tags = [feature.tag for facet in facets for feature in facet.features
+            if isinstance(feature, models.AppBskyRichtextFacet.Tag)]
+    if separator and last_line == " ".join(f"#{tag}" for tag in tags):
+        return build_post(intro, tags, url)
+
+    formatted = build_post(text, [], url).build_text()
+    prefix = formatted.rsplit("\nFull Review: ", 1)[0] if "\nFull Review: " in formatted else ""
+    truncated = prefix.endswith("…") and prefix != text
+    retained = prefix[:-1] if truncated else prefix
+    data = retained.encode("utf-8")
+    builder = client_utils.TextBuilder()
+    offset = 0
+    for facet in facets:
+        start, end = facet.index.byte_start, facet.index.byte_end
+        if end > len(data):
+            break
+        builder.text(data[offset:start].decode("utf-8"))
+        value = data[start:end].decode("utf-8")
+        feature = facet.features[0]
+        if isinstance(feature, models.AppBskyRichtextFacet.Tag):
+            builder.tag(value, feature.tag)
+        elif isinstance(feature, models.AppBskyRichtextFacet.Link):
+            builder.link(value, feature.uri)
+        elif isinstance(feature, models.AppBskyRichtextFacet.Mention):
+            builder.mention(value, feature.did)
+        else:
+            builder.text(value)
+        offset = end
+    builder.text(data[offset:].decode("utf-8"))
+    if truncated:
+        builder.text("…")
+    if prefix:
+        builder.text("\n")
+    return builder.text("Full Review: ").link(url, url)
+
+
+def first_paragraph(text):
+    text = text or ""
+    soup = BeautifulSoup(text, "html.parser")
+    for paragraph in soup.find_all("p"):
+        value = paragraph.get_text(" ", strip=True)
+        if value:
+            return value
+    plain = soup.get_text(" ", strip=True) if soup.find() else text.strip()
+    return re.split(r"\n\s*\n", plain, maxsplit=1)[0].strip()
 
 
 def stars(value):
     return "★" * int(value) + ("½" if value % 1 else "")
 
 
-def result(source, item, title, year, rating, review_text, url, poster_url, intro, tags):
-    builder = build_post(intro, tags)
+def result(source, item, title, year, rating, review_text, url, poster_url, intro, tags, card_text=None):
+    builder = build_post(intro, tags, url)
     return {
         "source": source,
         "title": title,
         "year": year,
         "rating": rating,
         "review_text": review_text,
+        "card_review_text": first_paragraph(review_text if card_text is None else card_text),
         "published_at": item.get("published") or item.get("dateAdded"),
+        "updated_at": item.get("updated_at") or item.get("updatedAt") or dict(item).get("updated"),
         "url": url,
         "poster_url": poster_url,
+        "backdrop_url": item.get("backdrop_url"),
         "formatted_post": builder.build_text(),
-        "hashtags": [f"#{tag}" for tag in tags],
+        "hashtags": [f"#{feature.tag}" for facet in builder.build_facets() for feature in facet.features
+                     if isinstance(feature, models.AppBskyRichtextFacet.Tag)],
         "char_count": len(builder.build_text()),
         "text_builder": builder,
     }
@@ -61,7 +134,8 @@ def format_letterboxd_entry(item):
     display_title = f"{title} ({year})" if year else title
     rating_text = stars(rating) if rating is not None else "No rating"
     return result("letterboxd", item, title, year, rating, review, item.link, poster,
-                  f"{verb} {display_title} and gave it {rating_text}", tags)
+                  f"{verb} {display_title} and gave it {rating_text}", tags,
+                  card_text=item.get("description", ""))
 
 
 def format_serializd_entry(item):
@@ -89,8 +163,14 @@ def format_serializd_entry(item):
     poster_path = (season or {}).get("posterPath") or item.get("showBannerImage")
     poster = f"https://image.tmdb.org/t/p/w780{poster_path}" if poster_path else None
     url = f"https://www.serializd.com/review/{item.get('id')}"
-    return result("serializd", item, title, item.get("year"), rating, review, url, poster,
-                  f"{verb} {display_title} and gave it {rating_text}", tags)
+    formatted = result("serializd", item, title, item.get("year"), rating, review, url, poster,
+                       f"{verb} {display_title} and gave it {rating_text}", tags)
+    formatted["card_title"] = display_title
+    backdrop = item.get("backdropPath") or item.get("showBackdropPath")
+    if backdrop:
+        formatted["backdrop_url"] = (f"https://image.tmdb.org/t/p/w1280{backdrop}"
+                                     if backdrop.startswith("/") else backdrop)
+    return formatted
 
 
 def format_goodreads_entry(item):
@@ -116,22 +196,23 @@ def format_hardcover_entry(item):
     rating_text = stars(rating) if rating is not None else "No rating"
     prefix, suffix = "I read '", f"' and gave it {rating_text}"
     default_text = " ".join(f"#{tag}" for tag in defaults)
-    max_intro = 300 - 1 - len(default_text)
+    url = f'https://hardcover.app/id/book/{book["id"]}'
+    max_intro = 300 - len(f"\nFull Review: {url}\n") - len(default_text)
     title_limit = max_intro - len(prefix) - len(suffix)
     display_title = title if len(title) <= title_limit else title[:title_limit - 1] + "…"
     intro = f"{prefix}{display_title}{suffix}"
     tags = []
-    remaining = 300 - len(intro) - 1 - len(default_text)
+    remaining = max_intro - len(intro)
     for tag in custom_tags:
         if len(tag) + 2 > remaining:
             break
         tags.append(tag)
         remaining -= len(tag) + 2
     tags.extend(defaults)
-    url = f'https://hardcover.app/id/book/{book["id"]}'
-    published = {"published": item.get("last_read_date") or item.get("updated_at")}
+    published = {"published": item.get("last_read_date") or item.get("updated_at"),
+                 "updated_at": item.get("updated_at")}
     return result("hardcover", published, title, book.get("release_year"), rating, review, url,
-                  (book.get("image") or {}).get("url"), intro, tags)
+                  (book.get("image") or {}).get("url"), intro, tags, card_text=item.get("review") or "")
 
 
 def extract_backloggd_status(description):
@@ -169,4 +250,4 @@ def format_backloggd_entry(item, previous_state=None):
     if poster and "igdb.com" in poster:
         poster = poster.replace("t_cover_big", "t_1080p")
     return result("backloggd", item, title, None, rating, BeautifulSoup(review, "html.parser").get_text().strip(),
-                  item.link, poster, f"I {status} {title} and {verb} {stars(rating / 2)}", tags)
+                  item.link, poster, f"I {status} {title} and {verb} {stars(rating / 2)}", tags, card_text=review)

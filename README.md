@@ -1,6 +1,6 @@
 # Updated to support Serializd, Backloggd and Goodreads!
 I hacked on the original letterboxd poster and added backloggd, goodreads and serializd to it. use the branch add-serializd+backloggd
-Now you can review pretty much all media and it posts to your followers on bluesky with pretty embed links
+Now you can review pretty much all media and post your reviews to your followers on Bluesky.
 Use [The modiified branch of the Bluesky crossposter](https://github.com/stephenrberg/bluesky-crossposter) and it sends those posts to twitter, instagram, threads and mastodon! use the branch stephenrberg-features
 this branch also cuts out bluesky exclusive hashtags and will use your first hashtag as the topic on threads. It also resizes images right for instagram
 
@@ -52,7 +52,19 @@ The file needs the following:
 LETTERBOXD_ACCOUNT = Your Letterboxd account name
 BLUESKY_USERNAME = Your full BlueSky user name (no @)
 BLUESKY_APP_PASSWORD = A valid BlueSky app password
+ENABLE_REVIEW_CARD_IMAGES = false
 ```
+
+Set `ENABLE_REVIEW_CARD_IMAGES=true` to attach generated review cards as native
+Bluesky images. Each post includes the canonical review URL before its hashtags,
+without a link embed; long post text or hashtags may be shortened to make room.
+The default is `false`, producing text-only posts. Older queued posts without
+review data and posts whose card cannot be rendered are also text-only.
+The separate Bluesky crossposter is responsible for
+forwarding images to other platforms; this repository does not post to them directly.
+Cards are rendered at 2400×1350 pixels as PNGs, with a 1.95 MB size cap for Bluesky.
+For local use, install the Python requirements and run `playwright install chromium`;
+on Linux, also run `playwright install-deps chromium`.
 
 Hardcover uses a personal API token from https://hardcover.app/account/api, supplied
 through `HARDCOVER_APP_KEY` in `Auth.py`. Grant access to your
@@ -66,8 +78,11 @@ when switching sources to avoid posting the same book twice.
 The local source Docker container automatically runs the preview alongside the poster.
 After rebuilding with `.\REBUILD.ps1`, visit `http://127.0.0.1:1098/`.
 The preview is read-only and does not trigger the posting loop. The API uses the configured source
-accounts from environment variables or `Auth.py`. It shows current post text exactly;
-the review URL is separate because the poster attaches it as an embed. Serializd uses
+accounts from environment variables or `Auth.py`. It shows current post text exactly,
+including the review URL. Review cards load asynchronously and are cached
+under the system temporary directory in `preview_media/cards`; a template or review
+change or render-size change invalidates the cached image. Card rendering does not upload or post anything.
+Serializd uses
 its existing diary API rather than RSS. Hardcover uses its GraphQL API and sorts by
 finish date, then update date; books without a finish date follow dated books.
 Backloggd's existing registry is read (never

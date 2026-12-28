@@ -83,6 +83,7 @@ def check_hardcover_feed(token):
         rating_text = f" | {rating} stars" if rating is not None else ""
         posts.append({
             "text_builder": review["text_builder"],
+            "review_data": {key: value for key, value in review.items() if key != "text_builder"},
             "link": review["url"],
             "image_url": review["poster_url"],
             "padding": True,

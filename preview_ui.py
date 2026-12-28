@@ -4,6 +4,8 @@ import logging
 import math
 import os
 import threading
+import tempfile
+from collections import OrderedDict
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -13,10 +15,11 @@ from typing import Literal
 import feedparser
 import requests
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 import Auth
 from hardcover import fetch_reads
+from review_card_renderer import card_cache_key, render_review_card
 from review_formatting import (
     format_backloggd_entry,
     format_goodreads_entry,
@@ -34,6 +37,10 @@ FEED_CACHE_SECONDS = 300
 BLOCKED_FEED_COOLDOWN_SECONDS = 1800
 feed_cache = {}
 feed_locks = {source: threading.Lock() for source in SOURCES}
+card_registry = OrderedDict()
+card_registry_lock = threading.Lock()
+card_render_lock = threading.Lock()
+CARD_CACHE_DIR = Path(tempfile.gettempdir()) / "preview_media" / "cards"
 
 
 class FeedFetchError(Exception):
@@ -185,10 +192,50 @@ def rss_preview(source: Source = "all", limit: int = 5):
     errors = {}
     for name in SOURCES if source == "all" else (source,):
         try:
-            reviews.extend(reviews_for_source(name, limit))
+            source_reviews = reviews_for_source(name, limit)
+            for review in source_reviews:
+                # Only serve cards for reviews returned by this read-only API.
+                if "url" in review:
+                    key = card_cache_key(review)
+                    with card_registry_lock:
+                        card_registry[key] = review.copy()
+                        card_registry.move_to_end(key)
+                        while len(card_registry) > 1000:
+                            card_registry.popitem(last=False)
+                    review["card_url"] = f"/api/rss-preview/card?key={key}"
+            reviews.extend(source_reviews)
         except FeedFetchError as exc:
             errors[name] = str(exc)
         except Exception as exc:
             logger.exception("Could not load %s reviews", name)
             errors[name] = str(exc)
     return {"reviews": reviews, "errors": errors}
+
+
+@app.get("/api/rss-preview/card")
+def rss_preview_card(key: str):
+    with card_registry_lock:
+        review = card_registry.get(key)
+    if review is None:
+        return JSONResponse({"detail": "Review card not found"}, status_code=404)
+    try:
+        with card_render_lock:
+            path = CARD_CACHE_DIR / f"{key}.png"
+            if path.exists():
+                png = path.read_bytes()
+            else:
+                png = render_review_card(review)
+                CARD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                temporary = None
+                try:
+                    with tempfile.NamedTemporaryFile(dir=CARD_CACHE_DIR, suffix=".tmp", delete=False) as file:
+                        temporary = Path(file.name)
+                        file.write(png)
+                    temporary.replace(path)
+                finally:
+                    if temporary is not None:
+                        temporary.unlink(missing_ok=True)
+        return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+    except Exception:
+        logger.exception("Could not render preview card %s", key)
+        return JSONResponse({"detail": "Could not render review card"}, status_code=503)

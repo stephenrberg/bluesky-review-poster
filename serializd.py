@@ -53,6 +53,7 @@ def check_serializd_feed(serializd_account):
             print(f"Sending post: [{review['formatted_post']}] {review['url']} {review['poster_url']}")
             pending_posts.append({
                 'text_builder': review['text_builder'],
+                'review_data': {key: value for key, value in review.items() if key != 'text_builder'},
                 'link': review['url'],
                 'image_url': review['poster_url'],
                 'padding': True # Vertical TV posters need padding!

@@ -51,6 +51,7 @@ def check_goodreads_feed(goodreads_id):
 
             pending_posts.append({
                 'text_builder': review['text_builder'],
+                'review_data': {key: value for key, value in review.items() if key != 'text_builder'},
                 'link': clean_link,
                 'image_url': image_url,
                 'padding': True,

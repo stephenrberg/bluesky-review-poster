@@ -25,7 +25,7 @@
     .goodreads, .hardcover { background: #e5c798; } .backloggd { background: #8ebcff; }
     .count { margin-left: auto; background: #303b4e; color: #dce5f4; }
     .content { display: flex; gap: 1rem; margin-top: 1rem; }
-    .poster { width: 76px; height: 110px; object-fit: cover; border-radius: .35rem; background: #303b4e; }
+    .review-image { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .5rem; margin-top: 1rem; background: #263345; }
     .post { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; line-height: 1.5; min-width: 0; }
     .hashtag { color: #8cc9ff; }
     .destination { margin: 1rem 0 0; font-size: .85rem; color: #a8b1c2; }
@@ -39,7 +39,7 @@
 </head>
 <body>
 <main>
-  <header><h1>RSS Review Preview</h1><p>Read-only previews of current post text. Destination links are shown separately, as they are attached as embeds when posted. Nothing is posted or saved.</p><p>Feeds are cached for 5 minutes, including when you refresh. Blocked feeds have a longer retry cooldown.</p></header>
+  <header><h1>RSS Review Preview</h1><p>Read-only previews of current post text and review cards. Nothing is posted or uploaded.</p><p>Feeds are cached for 5 minutes, including when you refresh. Blocked feeds have a longer retry cooldown.</p></header>
   <form class="controls" id="controls">
     <label>Source
       <select id="source">
@@ -102,14 +102,17 @@
     count.className = 'count';
     count.textContent = `${review.char_count} chars`;
     meta.append(badge, date, count);
+    if (review.card_url) {
+      const cardImage = document.createElement('img');
+      cardImage.className = 'review-image'; cardImage.src = review.card_url;
+      cardImage.alt = `Review card for ${review.title}`; cardImage.loading = 'lazy';
+      cardImage.addEventListener('error', () => { cardImage.remove(); });
+      article.append(meta, cardImage);
+    } else {
+      article.append(meta);
+    }
     const content = document.createElement('div');
     content.className = 'content';
-    const posterUrl = review.poster_url && safeUrl(review.poster_url);
-    if (posterUrl) {
-      const image = document.createElement('img');
-      image.className = 'poster'; image.src = posterUrl; image.alt = ''; image.loading = 'lazy';
-      content.append(image);
-    }
     const post = document.createElement('p');
     post.className = 'post';
     renderPost(post, review.formatted_post);
@@ -129,13 +132,13 @@
     const summary = document.createElement('summary');
     summary.textContent = 'Raw Parsed Data';
     const list = document.createElement('dl');
-    for (const key of ['title', 'year', 'rating', 'review_text', 'url']) {
+    for (const key of ['title', 'year', 'rating', 'review_text', 'url', 'poster_url', 'backdrop_url']) {
       const term = document.createElement('dt'); term.textContent = key;
       const value = document.createElement('dd'); value.textContent = review[key] ?? '—';
       list.append(term, value);
     }
     details.append(summary, list);
-    article.append(meta, content, destination, details);
+    article.append(content, destination, details);
     return article;
   }
 

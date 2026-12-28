@@ -5,6 +5,7 @@ import time
 from requests.exceptions import HTTPError
 from PIL import Image, ImageFilter, ImageEnhance
 import io
+from review_formatting import add_review_link
 
 class BlueSky:
     def __init__(self, username, password):
@@ -33,6 +34,20 @@ class BlueSky:
         self.session.close()
         self.session = None
         self.client = None
+
+    def post_with_review_card(self, contents, link, png, alt):
+        builder = add_review_link(contents, link)
+        blob = self.client.upload_blob(png).blob
+        embed = models.AppBskyEmbedImages.Main(images=[
+            models.AppBskyEmbedImages.Image(
+                image=blob, alt=alt,
+                aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=2400, height=1350),
+            )
+        ])
+        self.client.send_post(text=builder, embed=embed)
+
+    def post_review_text(self, contents, link):
+        self.client.send_post(text=add_review_link(contents, link))
         
     def post_with_link_embed(self, contents, link, image_url=None, padding=False, title="", description=""):
         thumbnail = None

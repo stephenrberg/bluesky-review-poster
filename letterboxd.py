@@ -36,6 +36,7 @@ def check_letterboxd_feed(letterboxd_account):
             
             pending_posts.append({
                 'text_builder': review['text_builder'],
+                'review_data': {key: value for key, value in review.items() if key != 'text_builder'},
                 'link': item.link,
                 'title': f"{item.letterboxd_filmtitle} ({item.letterboxd_filmyear})",
                 'description': fallback_desc,

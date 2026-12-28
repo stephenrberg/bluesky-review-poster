@@ -10,6 +10,9 @@
 !letterboxd.py
 !serializd.py
 !review_formatting.py
+!review_card_renderer.py
+!templates
+!templates/review_card.html
 !preview_ui.py
 !rss_preview.html
 !alerts.py

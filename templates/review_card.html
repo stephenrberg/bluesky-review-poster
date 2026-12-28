@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 1200px; height: 675px; margin: 0; overflow: hidden; }
+    body { font-family: Arial, sans-serif; color: #f8fafc; background: #101927; }
+    .background { position: absolute; inset: -35px; width: calc(100% + 70px); height: calc(100% + 70px); object-fit: cover; filter: blur(18px) brightness(.45); }
+    .shade { position: absolute; inset: 0; background: linear-gradient(110deg, rgba(13, 22, 34, .78), rgba(15, 23, 42, .88)); }
+    .layout { position: relative; display: flex; align-items: center; gap: 74px; height: 100%; padding: 66px 74px; }
+    .poster { flex: 0 0 344px; width: 344px; height: 526px; object-fit: cover; border-radius: 12px; border: 1px solid rgba(255,255,255,.25); box-shadow: 0 18px 48px rgba(0,0,0,.5); background: #263345; }
+    .body { flex: 1; min-width: 0; height: 100%; }
+    h1 { margin: 0 0 10px; font: bold 48px/1.12 Georgia, serif; overflow-wrap: anywhere; }
+    .year { color: #a7b3c4; font: normal 31px/1.2 Georgia, serif; white-space: nowrap; }
+    .rating { margin: 18px 0; color: {{ accent_color }}; font-size: 35px; letter-spacing: 3px; }
+    .quote { margin: 22px 0 0; color: #f1f5f9; font-size: 29px; line-height: 1.4; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  {% if backdrop_url or poster_url %}<img class="background" src="{{ backdrop_url or poster_url }}" alt="">{% endif %}
+  <div class="shade"></div>
+  <main class="layout">
+    {% if poster_url %}<img class="poster" src="{{ poster_url }}" alt="">{% else %}<div class="poster"></div>{% endif %}
+    <section class="body">
+      <h1>{{ title }}{% if year %} <span class="year">{{ year }}</span>{% endif %}</h1>
+      {% if rating_text %}<div class="rating">{{ rating_text }}</div>{% endif %}
+      {% if review_text %}<p class="quote">"{{ review_text }}"</p>{% endif %}
+    </section>
+  </main>
+</body>
+</html>

@@ -77,6 +77,7 @@ def check_backloggd_feed(backloggd_account):
             print(f'Sending post [{post_text}] (because {change_reason}): url = {item.link}')
             pending_posts.append({
                 'text_builder': review['text_builder'],
+                'review_data': {key: value for key, value in review.items() if key != 'text_builder'},
                 'link': item.link,
                 'image_url': image_url,
                 'padding': True # Force box-art padding rules
