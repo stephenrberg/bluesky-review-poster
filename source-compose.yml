@@ -13,6 +13,8 @@ services:
     env_file:
       - path: ".env"
         required: false
+    ports:
+      - "192.168.0.152:8098:8000"
     volumes:
       - letterboxd-bluesky-poster-data:/app/Data
       - ./Auth.py:/app/Auth.py:ro

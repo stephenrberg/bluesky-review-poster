@@ -54,5 +54,34 @@ BLUESKY_USERNAME = Your full BlueSky user name (no @)
 BLUESKY_APP_PASSWORD = A valid BlueSky app password
 ```
 
+Hardcover uses a personal API token from https://hardcover.app/account/api, supplied
+through `HARDCOVER_APP_KEY` in `Auth.py`. Grant access to your
+profile, library and catalog. It posts read-status books updated since the last
+poll (or within the last day on first run); edits to a read entry may post again.
+Goodreads remains available independently: disable its `GOODREADS_ID` in `Auth.py`
+when switching sources to avoid posting the same book twice.
+
+## Preview UI
+
+The local source Docker container automatically runs the preview alongside the poster.
+After rebuilding with `.\REBUILD.ps1`, visit `http://127.0.0.1:1098/`.
+The preview is read-only and does not trigger the posting loop. The API uses the configured source
+accounts from environment variables or `Auth.py`. It shows current post text exactly;
+the review URL is separate because the poster attaches it as an embed. Serializd uses
+its existing diary API rather than RSS. Hardcover uses its GraphQL API and sorts by
+finish date, then update date; books without a finish date follow dated books.
+Backloggd's existing registry is read (never
+written) to reflect rating-change wording.
+
+Preview feed responses are cached in memory for five minutes per source, including
+when Refresh is clicked. A 403 or 429 pauses preview requests to that source for at
+least 30 minutes and honors longer `Retry-After` values. Other feed failures retry
+after five minutes. These limits apply only to the preview, not the poster.
+
+The Docker port is bound to localhost. Do not expose it publicly: the preview has no
+authentication. Set `ENABLE_PREVIEW_UI=false` in `.env` to disable it. Outside Docker,
+set `ENABLE_PREVIEW_UI=true` and run `uvicorn preview_ui:app --host 127.0.0.1 --port 8000`;
+otherwise its routes return 404.
+
 ## BlueSky App Passwords
 A BlueSky app password is used to access the BlueSky API. These can be generated here: https://bsky.app/settings/app-passwords

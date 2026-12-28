@@ -2,8 +2,7 @@ import feedparser
 from ConfigurationFile import ConfigurationFile
 from datetime import datetime, timezone, timedelta
 from time import mktime
-from atproto import client_utils
-import re
+from review_formatting import format_goodreads_entry
 
 def check_goodreads_feed(goodreads_id):
     pending_posts = []
@@ -38,39 +37,20 @@ def check_goodreads_feed(goodreads_id):
             print('[Goodreads] New Book Entry Found...')
             posted = True
             
-            # 2. Extract title and set stars
-            book_title = item.get('title', 'Unknown Title')
-            stars_str = f" {'★' * rating_val}" if rating_val > 0 else ""
-
-            # 3. Setup core hashtags
-            tags = ["Goodreads", "Comics", "#Comicbooks", "Comicsky"]
-
-            # 4. Optional: Extract custom tags from your written review box text
-            raw_review = item.get('user_review', '')
-            if raw_review:
-                custom_tags = re.findall(r"#(\w+)", raw_review)
-                tags = custom_tags + tags
-
-            # 5. Build clean, minimal text layout
-            tb = client_utils.TextBuilder()
-            tb.text(f'I read \'{book_title}\' and gave it {stars_str}\n')
-            for i, tag in enumerate(tags):
-                tb.tag(f"#{tag}", tag)
-                if i < len(tags) - 1:
-                    tb.text(" ")
-
-            post_text = tb.build_text()
+            review = format_goodreads_entry(item)
+            post_text = review['formatted_post']
             registry.setValue('last_post_contents', post_text)
             print(f'[Goodreads] Queueing post: [{post_text}]')
             
             # 6. Grab the highest quality image URL available in the XML
             image_url = item.get('book_large_image_url', None)
-            review_title = f'{book_title} | {stars_str}'
-            clean_link = item.link.split('?')[0]
+            review_title = f"{review['title']} |  {'★' * rating_val}"
+            clean_link = review['url']
+            raw_review = review['review_text']
             review_preview = (raw_review[:147] + '...') if len(raw_review) > 150 else raw_review
 
             pending_posts.append({
-                'text_builder': tb,
+                'text_builder': review['text_builder'],
                 'link': clean_link,
                 'image_url': image_url,
                 'padding': True,

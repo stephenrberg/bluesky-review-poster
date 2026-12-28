@@ -11,6 +11,7 @@ colorama==0.4.6
 cryptography==44.0.2
 dnspython==2.7.0
 feedparser==6.0.11
+fastapi==0.115.12
 h11==0.14.0
 httpcore==1.0.8
 httpx==0.28.1
@@ -27,5 +28,6 @@ soupsieve==2.6
 typing-inspection==0.4.0
 typing_extensions==4.13.2
 urllib3==2.4.0
+uvicorn==0.34.2
 websockets==13.1
 Pillow

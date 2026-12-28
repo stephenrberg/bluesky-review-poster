@@ -2,8 +2,7 @@ import requests
 from ConfigurationFile import ConfigurationFile
 from datetime import datetime, timezone, timedelta
 from time import sleep
-import re
-from atproto import client_utils
+from review_formatting import format_serializd_entry
 
 def check_serializd_feed(serializd_account):
     pending_posts = []
@@ -48,77 +47,14 @@ def check_serializd_feed(serializd_account):
             print(f"New Entry Found: {show_name}")
             posted = True
 
-            # 1. Handle Ratings (Serializd is 1-10)
-            rating_val = float(item.get('rating', 0)) / 2.0
-            full_stars = int(rating_val)
-            half_star = '½' if rating_val % 1 != 0 else ''
-            stars_str = ('★' * full_stars) + half_star if rating_val > 0 else "No rating"
-
-            # 2. Get Season and Episode info
-            raw_season_id = item.get('seasonId')
-            season_id = int(raw_season_id) if raw_season_id is not None else None
-            
-            seasons = item.get('showSeasons', [])
-            current_season = next((s for s in seasons if s.get('id') == season_id), None)
-            
-            season_name = current_season.get('name') if current_season else None
-            ep_num = item.get('episodeNumber')
-            ep_name = item.get('episodeName')
-            
-            # Build the display title
-            display_title = f"{show_name}"
-            if season_name:
-                display_title += f" - {season_name}"
-            if ep_num and ep_name:
-                display_title += f" (Ep {ep_num}: {ep_name})"
-            elif ep_num:
-                display_title += f" (Ep {ep_num})"
-
-            # 3. Create the BlueSky post body
-            verb = "I rewatched" if item.get('isRewatch') == True else "I watched"
-            tags = ["Serializd", "NowWatching", "TV", "TVSky"]
-
-            # SCRAPE TAGS from reviewText
-            review_content = item.get('reviewText', '')
-            custom_tags = []
-            if review_content:
-                # Find all #hashtags (alphanumeric only)
-                found_tags = re.findall(r"#(\w+)", review_content)
-                for t in found_tags:
-                    if t not in tags: # Avoid duplicates
-                        custom_tags.append(t)
-            
-            tags = custom_tags + tags
-            
-            tb = client_utils.TextBuilder()
-            tb.text(f'{verb} {display_title} and gave it {stars_str}\n')
-            
-            for i, tag in enumerate(tags):
-                tb.tag(f"#{tag}", tag)
-                if i < len(tags) - 1:
-                    tb.text(" ")
-
-            # 4. Construct the review link
-            review_id = item.get('id')
-            review_link = f"https://www.serializd.com/review/{review_id}"
-
-            # --- POSTER PATH LOGIC ---
-            # Prioritize the specific Season Poster, fallback to Show Banner
-            poster_path = None
-            if current_season and current_season.get('posterPath'):
-                poster_path = current_season['posterPath']
-            else:
-                poster_path = item.get('showBannerImage')
-
-            # Construct the high-res TMDB URL
-            image_url = f"https://image.tmdb.org/t/p/w780{poster_path}" if poster_path else None
+            review = format_serializd_entry(item)
             
             # 5. Send to BlueSky
-            print(f'Sending post: [{tb.build_text()}] {review_link} {image_url}')
+            print(f"Sending post: [{review['formatted_post']}] {review['url']} {review['poster_url']}")
             pending_posts.append({
-                'text_builder': tb,
-                'link': review_link,
-                'image_url': image_url,
+                'text_builder': review['text_builder'],
+                'link': review['url'],
+                'image_url': review['poster_url'],
                 'padding': True # Vertical TV posters need padding!
             })
 

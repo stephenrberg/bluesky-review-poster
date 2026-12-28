@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RSS Review Preview</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10131a; color: #edf0f7; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1400px; margin: auto; padding: 2rem; }
+    a { color: #91c6ff; overflow-wrap: anywhere; }
+    header p { color: #a8b1c2; }
+    .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; margin: 1.5rem 0; }
+    label { display: grid; gap: .4rem; color: #c3ccda; font-size: .9rem; }
+    select, button { background: #202838; color: #edf0f7; border: 1px solid #48536a; border-radius: .5rem; padding: .65rem .85rem; font: inherit; }
+    button { cursor: pointer; background: #315994; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 1rem; }
+    .card { background: #1a202b; border: 1px solid #313b4d; border-radius: .85rem; padding: 1.1rem; min-width: 0; }
+    .meta { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; color: #a8b1c2; font-size: .8rem; }
+    .badge, .count { border-radius: 999px; padding: .25rem .55rem; font-weight: 650; }
+    .badge { color: #10131a; }
+    .letterboxd { background: #74d79d; } .serializd { background: #bf9dff; }
+    .goodreads, .hardcover { background: #e5c798; } .backloggd { background: #8ebcff; }
+    .count { margin-left: auto; background: #303b4e; color: #dce5f4; }
+    .content { display: flex; gap: 1rem; margin-top: 1rem; }
+    .poster { width: 76px; height: 110px; object-fit: cover; border-radius: .35rem; background: #303b4e; }
+    .post { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; line-height: 1.5; min-width: 0; }
+    .hashtag { color: #8cc9ff; }
+    .destination { margin: 1rem 0 0; font-size: .85rem; color: #a8b1c2; }
+    details { border-top: 1px solid #313b4d; margin-top: 1rem; padding-top: .8rem; color: #b6c0cf; font-size: .85rem; }
+    summary { cursor: pointer; }
+    dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .4rem .8rem; }
+    dt { font-weight: 650; } dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .error { border: 1px solid #bd5a61; background: #402329; color: #ffd5d8; padding: .8rem; border-radius: .5rem; margin-bottom: .75rem; }
+    #status { color: #a8b1c2; }
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>RSS Review Preview</h1><p>Read-only previews of current post text. Destination links are shown separately, as they are attached as embeds when posted. Nothing is posted or saved.</p><p>Feeds are cached for 5 minutes, including when you refresh. Blocked feeds have a longer retry cooldown.</p></header>
+  <form class="controls" id="controls">
+    <label>Source
+      <select id="source">
+        <option value="all">All</option><option value="letterboxd">Letterboxd</option>
+        <option value="serializd">Serializd</option><option value="goodreads">Goodreads</option>
+        <option value="hardcover">Hardcover</option>
+        <option value="backloggd">Backloggd</option>
+      </select>
+    </label>
+    <label>Reviews per platform
+      <select id="limit"><option>3</option><option selected>5</option><option>10</option><option>15</option><option>25</option></select>
+    </label>
+    <button id="refresh" type="submit">Refresh</button>
+  </form>
+  <div id="errors" role="alert"></div>
+  <p id="status" role="status"></p>
+  <div id="reviews" class="grid"></div>
+</main>
+<script>
+  const names = {letterboxd: 'Letterboxd', serializd: 'Serializd', goodreads: 'Goodreads', hardcover: 'Hardcover', backloggd: 'Backloggd'};
+  const reviews = document.getElementById('reviews');
+  const errors = document.getElementById('errors');
+  const status = document.getElementById('status');
+  const refresh = document.getElementById('refresh');
+
+  function safeUrl(value) {
+    try {
+      const url = new URL(value);
+      return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+    } catch { return null; }
+  }
+
+  function renderPost(parent, text) {
+    const pattern = /https?:\/\/[^\s]+|#[\p{L}\p{N}_]+/gu;
+    let last = 0;
+    for (const match of text.matchAll(pattern)) {
+      parent.append(document.createTextNode(text.slice(last, match.index)));
+      const url = match[0].startsWith('http') && safeUrl(match[0]);
+      const node = document.createElement(url ? 'a' : 'span');
+      node.textContent = match[0];
+      if (url) { node.href = url; node.target = '_blank'; node.rel = 'noopener noreferrer'; }
+      else { node.className = 'hashtag'; }
+      parent.append(node);
+      last = match.index + match[0].length;
+    }
+    parent.append(document.createTextNode(text.slice(last)));
+  }
+
+  function card(review) {
+    const article = document.createElement('article');
+    article.className = 'card';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const badge = document.createElement('span');
+    badge.className = `badge ${review.source}`;
+    badge.textContent = names[review.source];
+    const date = document.createElement('span');
+    date.textContent = review.published_at || 'Date unavailable';
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = `${review.char_count} chars`;
+    meta.append(badge, date, count);
+    const content = document.createElement('div');
+    content.className = 'content';
+    const posterUrl = review.poster_url && safeUrl(review.poster_url);
+    if (posterUrl) {
+      const image = document.createElement('img');
+      image.className = 'poster'; image.src = posterUrl; image.alt = ''; image.loading = 'lazy';
+      content.append(image);
+    }
+    const post = document.createElement('p');
+    post.className = 'post';
+    renderPost(post, review.formatted_post);
+    content.append(post);
+    const destination = document.createElement('p');
+    destination.className = 'destination';
+    destination.append(document.createTextNode('Destination: '));
+    const linkUrl = safeUrl(review.url);
+    if (linkUrl) {
+      const link = document.createElement('a');
+      link.href = linkUrl; link.textContent = review.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      destination.append(link);
+    } else {
+      destination.append(document.createTextNode(review.url || 'Unavailable'));
+    }
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Raw Parsed Data';
+    const list = document.createElement('dl');
+    for (const key of ['title', 'year', 'rating', 'review_text', 'url']) {
+      const term = document.createElement('dt'); term.textContent = key;
+      const value = document.createElement('dd'); value.textContent = review[key] ?? '—';
+      list.append(term, value);
+    }
+    details.append(summary, list);
+    article.append(meta, content, destination, details);
+    return article;
+  }
+
+  async function load() {
+    refresh.disabled = true;
+    errors.replaceChildren(); reviews.replaceChildren(); status.textContent = 'Loading reviews…';
+    try {
+      const params = new URLSearchParams({source: document.getElementById('source').value, limit: document.getElementById('limit').value});
+      const response = await fetch(`/api/rss-preview?${params}`);
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      const data = await response.json();
+      for (const [source, message] of Object.entries(data.errors)) {
+        const banner = document.createElement('div'); banner.className = 'error';
+        banner.textContent = `${names[source] || source}: ${message}`; errors.append(banner);
+      }
+      for (const review of data.reviews) reviews.append(card(review));
+      status.textContent = data.reviews.length ? `${data.reviews.length} reviews` : 'No reviews to display.';
+    } catch (error) {
+      const banner = document.createElement('div'); banner.className = 'error';
+      banner.textContent = `Unable to load previews: ${error.message}`; errors.append(banner);
+      status.textContent = '';
+    } finally { refresh.disabled = false; }
+  }
+  document.getElementById('controls').addEventListener('submit', event => { event.preventDefault(); load(); });
+  load();
+</script>
+</body>
+</html>

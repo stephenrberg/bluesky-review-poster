@@ -2,18 +2,10 @@ import feedparser
 from ConfigurationFile import ConfigurationFile
 from datetime import datetime, timezone, timedelta
 from time import mktime
-from atproto import client_utils
-import re
+from review_formatting import extract_backloggd_status, format_backloggd_entry
 
 def extractStatus(description):
-    desc = description.lower()
-    if "#finished" in desc or "#completed" in desc:
-        return "completed"
-    if "#abandoned" in desc or "#dropped" in desc:
-        return "abandoned"
-    if "#played" in desc:
-        return "played"
-    return "reviewed"
+    return extract_backloggd_status(description)
 
 def check_backloggd_feed(backloggd_account):
     pending_posts = []
@@ -75,45 +67,16 @@ def check_backloggd_feed(backloggd_account):
                 change_reason = f"Rating updated from {old_rating} to {current_rating}"
 
         if should_post:
-            title_string = item.get('title')
-            game_title = title_string.rsplit(" - ", 1)[0] if " - " in title_string else title_string
-
             image_url = item.get('href')
             if image_url and "igdb.com" in image_url:
                 image_url = image_url.replace("t_cover_big", "t_1080p")
 
-            rating_val = float(current_rating) / 2.0
-            stars_str = ('★' * int(rating_val)) + ('½' if rating_val % 1 != 0 else '')
-
-            tags = ["Backloggd", "Gaming", "Gamingsky", "VideoGames"]
-            extra_tags = re.findall(r"#(\w+)", item.description)
-            status_keywords = ["finished", "completed", "abandoned", "dropped", "played", "reviewed"]
-            
-            for tag in extra_tags:
-                clean_tag = tag.strip().lower()
-                if clean_tag not in status_keywords and clean_tag not in [t.lower() for t in tags]:
-                    tags.append(tag)
-
-            verb2 = "rated it"
-            if previous_state:
-                old_val = float(previous_state.get('rating', 0))
-                if float(current_rating) > old_val:
-                    verb2 = "increased my rating to"
-                elif float(current_rating) < old_val:
-                    verb2 = "reduced my rating to"
-
-            tb = client_utils.TextBuilder()
-            tb.text(f'I {current_status} {game_title} and {verb2} {stars_str}\n')
-            for i, tag in enumerate(tags):
-                tb.tag(f"#{tag}", tag)
-                if i < len(tags) - 1:
-                    tb.text(" ")
-
-            post_text = tb.build_text()
+            review = format_backloggd_entry(item, previous_state)
+            post_text = review['formatted_post']
             registry.setValue('last_post_contents', post_text)
             print(f'Sending post [{post_text}] (because {change_reason}): url = {item.link}')
             pending_posts.append({
-                'text_builder': tb,
+                'text_builder': review['text_builder'],
                 'link': item.link,
                 'image_url': image_url,
                 'padding': True # Force box-art padding rules

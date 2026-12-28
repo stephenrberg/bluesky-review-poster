@@ -2,10 +2,15 @@
 !Dockerfile.dockerfile
 !ConfigurationFile.py
 !app.py
+!docker_entrypoint.py
 !BlueSky.py
 !backloggd.py
 !goodreads.py
+!hardcover.py
 !letterboxd.py
 !serializd.py
+!review_formatting.py
+!preview_ui.py
+!rss_preview.html
 !alerts.py
 !requirements.txt

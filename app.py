@@ -13,6 +13,7 @@ from letterboxd import check_letterboxd_feed
 from backloggd import check_backloggd_feed
 from serializd import check_serializd_feed
 from goodreads import check_goodreads_feed
+from hardcover import check_hardcover_feed
 import Auth
 import alerts
 from alerts import send_failure_alert
@@ -79,6 +80,8 @@ def run():
         goodreads_valid = False
         print("Optional key [GOODREADS_ID] missing from configuration file [.env]")
 
+    hardcover_token = getattr(Auth, "HARDCOVER_APP_KEY", None)
+
     bluesky_user = Auth.BLUESKY_USERNAME
     if bluesky_user == '' or bluesky_user is None:
         valid = False
@@ -130,6 +133,13 @@ def run():
                 except Exception as e:
                     print(f"Error reading goodreads: {e}")
                     send_failure_alert('goodreads', e)
+
+            if hardcover_token:
+                try:
+                    new_items.extend(check_hardcover_feed(hardcover_token))
+                except Exception as e:
+                    print(f"Error reading Hardcover: {e}")
+                    send_failure_alert('hardcover', e)
 
             if new_items:
                 posts_to_make.extend(new_items)

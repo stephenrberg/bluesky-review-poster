@@ -1,0 +1,194 @@
+import calendar
+import json
+import logging
+import math
+import os
+import threading
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from time import monotonic
+from typing import Literal
+
+import feedparser
+import requests
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+
+import Auth
+from hardcover import fetch_reads
+from review_formatting import (
+    format_backloggd_entry,
+    format_goodreads_entry,
+    format_hardcover_entry,
+    format_letterboxd_entry,
+    format_serializd_entry,
+)
+
+
+logger = logging.getLogger(__name__)
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+SOURCES = ("letterboxd", "serializd", "goodreads", "hardcover", "backloggd")
+Source = Literal["all", "letterboxd", "serializd", "goodreads", "hardcover", "backloggd"]
+FEED_CACHE_SECONDS = 300
+BLOCKED_FEED_COOLDOWN_SECONDS = 1800
+feed_cache = {}
+feed_locks = {source: threading.Lock() for source in SOURCES}
+
+
+class FeedFetchError(Exception):
+    pass
+
+
+def preview_enabled():
+    return os.getenv("ENABLE_PREVIEW_UI", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+@app.middleware("http")
+async def require_preview_enabled(request: Request, call_next):
+    if not preview_enabled():
+        return JSONResponse({"detail": "Not found"}, status_code=404)
+    return await call_next(request)
+
+
+def rss_entries(url):
+    response = requests.get(url, timeout=15)
+    response.raise_for_status()
+    feed = feedparser.parse(response.content)
+    if feed.bozo:
+        raise ValueError(f"Invalid RSS feed: {feed.bozo_exception}")
+    return feed.entries
+
+
+def serializd_reviews(account):
+    response = requests.get(
+        f"https://serializd.onrender.com/api/user/{account}/diary",
+        headers={"X-Requested-With": "serializd_vercel",
+                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        timeout=15,
+    )
+    response.raise_for_status()
+    return response.json().get("reviews", [])
+
+
+def retry_delay(exc):
+    delay = FEED_CACHE_SECONDS
+    response = exc.response if isinstance(exc, requests.HTTPError) else None
+    if response is not None and response.status_code in (403, 429):
+        delay = BLOCKED_FEED_COOLDOWN_SECONDS
+        retry_after = response.headers.get("Retry-After")
+        if retry_after:
+            try:
+                delay = max(delay, int(retry_after))
+            except ValueError:
+                try:
+                    retry_date = parsedate_to_datetime(retry_after)
+                    if retry_date.tzinfo is None:
+                        retry_date = retry_date.replace(tzinfo=timezone.utc)
+                    delay = max(delay, math.ceil((retry_date - datetime.now(timezone.utc)).total_seconds()))
+                except (TypeError, ValueError, OverflowError):
+                    logger.warning("Ignoring invalid Retry-After header for blocked feed")
+    return delay
+
+
+def cached_entries(source, account, fetch):
+    with feed_locks[source]:
+        cached = feed_cache.get(source)
+        now = monotonic()
+        if cached is None or cached["account"] != account or now >= cached["expires"]:
+            try:
+                entries = fetch()
+            except Exception as exc:
+                logger.exception("Could not load %s feed", source)
+                cached = {
+                    "account": account, "entries": None, "error": str(exc),
+                    "expires": monotonic() + retry_delay(exc),
+                }
+            else:
+                cached = {
+                    "account": account, "entries": entries, "error": None,
+                    "expires": monotonic() + FEED_CACHE_SECONDS,
+                }
+            feed_cache[source] = cached
+        if cached["error"] is not None:
+            seconds = max(0, math.ceil(cached["expires"] - monotonic()))
+            raise FeedFetchError(f'{cached["error"]} (next preview retry in {seconds} seconds)')
+        return cached["entries"]
+
+
+def entry_date(item):
+    parsed = item.get("published_parsed")
+    if parsed:
+        return calendar.timegm(parsed)
+    date = item.get("dateAdded")
+    if date:
+        return datetime.fromisoformat(date.replace("Z", "+00:00")).timestamp()
+    return float("-inf")
+
+
+def backloggd_states():
+    path = Path("Data") / "Configs" / "backloggd-registry.json"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as file:
+        return json.load(file).get("state_map", {})
+
+
+def reviews_for_source(source, limit):
+    configs = {
+        "letterboxd": ("LETTERBOXD_ACCOUNT", "https://letterboxd.com/{}/rss", format_letterboxd_entry),
+        "serializd": ("SERIALIZD_ACCOUNT", None, format_serializd_entry),
+        "goodreads": ("GOODREADS_ID", "https://www.goodreads.com/review/list_rss/{}", format_goodreads_entry),
+        "hardcover": ("HARDCOVER_APP_KEY", None, format_hardcover_entry),
+        "backloggd": ("BACKLOGGD_ACCOUNT", "https://backloggd.com/u/{}/reviews/rss/", format_backloggd_entry),
+    }
+    config_name, feed_url, formatter = configs[source]
+    account = getattr(Auth, config_name, None) if source == "hardcover" else (
+        os.getenv(config_name) or getattr(Auth, config_name, None))
+    if not account:
+        raise ValueError(f"{config_name} is not configured")
+    if source == "hardcover":
+        entries = cached_entries(source, (account, limit), lambda: fetch_reads(account, limit))
+    elif source == "serializd":
+        entries = cached_entries(source, account, lambda: serializd_reviews(account))
+    else:
+        entries = cached_entries(source, account, lambda: rss_entries(feed_url.format(account)))
+    if source == "goodreads":
+        entries = [item for item in entries if str(item.get("user_rating", "0")).isdigit()
+                   and int(item.get("user_rating", "0")) > 0]
+    if source != "hardcover":
+        entries = sorted(entries, key=entry_date, reverse=True)[:limit]
+    states = backloggd_states() if source == "backloggd" else {}
+    reviews = []
+    for item in entries:
+        review = (formatter(item, states.get(item.get("id"))) if source == "backloggd"
+                  else formatter(item))
+        del review["text_builder"]
+        reviews.append(review)
+    return reviews
+
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    return rss_preview_page()
+
+
+@app.get("/rss-preview", response_class=HTMLResponse)
+def rss_preview_page():
+    return HTMLResponse(Path(__file__).with_name("rss_preview.html").read_text(encoding="utf-8"))
+
+
+@app.get("/api/rss-preview")
+def rss_preview(source: Source = "all", limit: int = 5):
+    limit = max(1, min(25, limit))
+    reviews = []
+    errors = {}
+    for name in SOURCES if source == "all" else (source,):
+        try:
+            reviews.extend(reviews_for_source(name, limit))
+        except FeedFetchError as exc:
+            errors[name] = str(exc)
+        except Exception as exc:
+            logger.exception("Could not load %s reviews", name)
+            errors[name] = str(exc)
+    return {"reviews": reviews, "errors": errors}
