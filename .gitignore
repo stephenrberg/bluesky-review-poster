@@ -6,3 +6,5 @@ Auth.py
 /backups/
 tests/*
 !/tests/test_review_cards.py
+!/tests/test_bluesky_session.py
+tests
