@@ -1,16 +1,74 @@
-from atproto import Client, models
+from atproto import Client, Session, SessionEvent, models
+from atproto.exceptions import BadRequestError, UnauthorizedError
 from bs4 import BeautifulSoup
+import os
+from pathlib import Path
 import requests
+import tempfile
 import time
 from requests.exceptions import HTTPError
 from PIL import Image, ImageFilter, ImageEnhance
 import io
 from review_formatting import add_review_link
 
+SESSION_FILE = Path("Data") / "session.cache"
+
+
+def save_bluesky_session(session):
+    SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary_path = tempfile.mkstemp(prefix=".bluesky-session-", dir=SESSION_FILE.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(session.export())
+        os.replace(temporary_path, SESSION_FILE)
+    finally:
+        if os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+
+
+def create_bluesky_client():
+    client = Client()
+
+    def on_session_change(event, session):
+        if event in (SessionEvent.CREATE, SessionEvent.REFRESH):
+            save_bluesky_session(session)
+
+    client.on_session_change(on_session_change)
+    return client
+
+
 class BlueSky:
     def __init__(self, username, password):
-        self.client = Client()
-        self.client.login(username, password)
+        try:
+            session_string = SESSION_FILE.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            session_string = None
+
+        if session_string is not None:
+            try:
+                saved_session = Session.decode(session_string)
+            except ValueError:
+                raise ValueError(f"Invalid Bluesky session in {SESSION_FILE}; replace or remove it.") from None
+            if not all((saved_session.handle, saved_session.did, saved_session.access_jwt, saved_session.refresh_jwt)):
+                raise ValueError(f"Invalid Bluesky session in {SESSION_FILE}; replace or remove it.")
+            if username.casefold() not in (saved_session.handle.casefold(), saved_session.did.casefold()):
+                raise ValueError(f"Bluesky session in {SESSION_FILE} does not match the configured account.")
+
+        self.client = create_bluesky_client()
+        if session_string is None:
+            self.client.login(username, password)
+        else:
+            try:
+                self.client.login(session_string=session_string)
+            except (BadRequestError, UnauthorizedError) as error:
+                response = error.response
+                code = getattr(response.content, "error", None) if response else None
+                # Bluesky reports rejected tokens as 400 as well as 401.
+                if not response or response.status_code not in (400, 401) or code not in ("ExpiredToken", "InvalidToken"):
+                    raise
+                self.client.request.close()
+                self.client = create_bluesky_client()
+                self.client.login(username, password)
         # Initialize the session once to reuse connections
         self.session = requests.Session()
         self.session.headers.update({

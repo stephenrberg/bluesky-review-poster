@@ -174,7 +174,7 @@ def run():
                             post_review(bsky_client, post)
                             posts_to_make.remove(post)
                             save_queue(posts_to_make)
-                    print("Batch processing complete. Session closed and memory cleared.")
+                    print("Batch processing complete. Bluesky session saved for reuse.")
                     current_sleep = BASE_SLEEP
                 except Exception as bsky_error:
                     err_str = str(bsky_error)

@@ -130,3 +130,35 @@ otherwise its routes return 404.
 
 ## BlueSky App Passwords
 A BlueSky app password is used to access the BlueSky API. These can be generated here: https://bsky.app/settings/app-passwords
+
+The poster saves its Bluesky SDK session in `Data/session.cache` and
+reuses it for later batches and after restarts. The file is updated when the SDK
+refreshes its tokens. If no session exists, the poster logs in with the app
+password; if Bluesky explicitly rejects an expired or invalid token, it attempts
+a fresh login. Network errors and rate limits do not trigger a fresh login.
+The configured username and app password are still required.
+
+To supply an existing session, use the raw string returned by the Python
+AT Protocol SDK's `client.export_session_string()`, for the configured
+Bluesky account. For the local source Docker deployment, stop the container,
+copy the file, and start it again:
+
+```powershell
+docker stop letterboxd-bluesky-poster
+docker cp C:\path\to\session.txt letterboxd-bluesky-poster:/app/Data/session.cache
+docker start letterboxd-bluesky-poster
+```
+
+The rebuild script starts the poster immediately; if posts are already queued
+and no session has been installed yet, it may try an app-password login before
+you copy the session.
+
+The poster reads the file when it next has a batch to post. A malformed session
+or a session for a different configured account is rejected; replace or remove
+the file to resolve it. If the account handle changes, replace or remove the
+old session file as well.
+
+The session contains login tokens: keep it and any copies or rebuild backups
+private, just like the app password. Newly saved session files have owner-only
+permissions on Unix; protect imported files and the Docker volume too. Rebuilds
+back up the entire `Data` directory, including this session.
