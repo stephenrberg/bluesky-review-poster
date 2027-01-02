@@ -80,7 +80,9 @@ def check_hardcover_feed(token):
     for item in entries:
         review = format_hardcover_entry(item)
         rating = review["rating"]
-        rating_text = f" | {rating} stars" if rating is not None else ""
+        if rating is None or not review["review_text"].strip():
+            continue
+        rating_text = f" | {rating} stars"
         posts.append({
             "text_builder": review["text_builder"],
             "review_data": {key: value for key, value in review.items() if key != "text_builder"},
@@ -93,9 +95,10 @@ def check_hardcover_feed(token):
 
     if entries:
         registry.setValue("last_post", entries[-1]["updated_at"])
-        registry.setValue("last_post_contents", posts[-1]["text_builder"].build_text())
-        registry.setValue("total_posts", registry.getValue("total_posts", 0) + len(posts))
     elif registry.getValue("last_post", None) is None:
         registry.setValue("last_post", last_post)
+    if posts:
+        registry.setValue("last_post_contents", posts[-1]["text_builder"].build_text())
+        registry.setValue("total_posts", registry.getValue("total_posts", 0) + len(posts))
     registry.setValue("last_process", datetime.now(timezone.utc).isoformat())
     return posts

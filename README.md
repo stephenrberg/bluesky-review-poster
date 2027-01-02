@@ -68,8 +68,10 @@ on Linux, also run `playwright install-deps chromium`.
 
 Hardcover uses a personal API token from https://hardcover.app/account/api, supplied
 through `HARDCOVER_APP_KEY` in `Auth.py`. Grant access to your
-profile, library and catalog. It posts read-status books updated since the last
-poll (or within the last day on first run); edits to a read entry may post again.
+profile, library and catalog. It posts read-status books with both a rating and a
+non-empty written review updated since the last poll (or within the last day on
+first run). Incomplete entries wait until they are updated with both; later edits
+to a complete read entry may post again.
 Goodreads remains available independently: disable its `GOODREADS_ID` in `Auth.py`
 when switching sources to avoid posting the same book twice.
 
